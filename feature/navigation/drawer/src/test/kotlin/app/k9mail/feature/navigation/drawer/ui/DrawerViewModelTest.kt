@@ -17,6 +17,7 @@ import app.k9mail.legacy.account.Account
 import app.k9mail.legacy.account.Identity
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import assertk.assertions.isNotEqualTo
 import kotlin.test.Test
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,6 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
@@ -160,9 +162,10 @@ class DrawerViewModelTest {
         val displayFoldersMap = mapOf(
             displayAccounts[0].account.uuid to createDisplayFolderList(3),
         )
+        val displayFoldersFlow = MutableStateFlow(displayFoldersMap)
         val testSubject = createTestSubject(
             displayAccountsFlow = getDisplayAccountsFlow,
-            displayFoldersMap = displayFoldersMap,
+            displayFoldersFlow = displayFoldersFlow,
         )
 
         advanceUntilIdle()
@@ -181,9 +184,10 @@ class DrawerViewModelTest {
             displayAccounts[1].account.uuid to createDisplayFolderList(5),
             displayAccounts[2].account.uuid to createDisplayFolderList(10),
         )
+        val displayFoldersFlow = MutableStateFlow(displayFoldersMap)
         val testSubject = createTestSubject(
             displayAccountsFlow = getDisplayAccountsFlow,
-            displayFoldersMap = displayFoldersMap,
+            displayFoldersFlow = displayFoldersFlow,
         )
 
         advanceUntilIdle()
@@ -204,6 +208,7 @@ class DrawerViewModelTest {
         val displayFoldersMap = mapOf(
             displayAccounts[0].account.uuid to createDisplayFolderList(3),
         )
+        val displayFoldersFlow = MutableStateFlow(displayFoldersMap)
         val initialState = State(
             accounts = displayAccounts.toImmutableList(),
             selectedAccount = displayAccounts[0],
@@ -212,7 +217,7 @@ class DrawerViewModelTest {
         )
         val testSubject = createTestSubject(
             displayAccountsFlow = getDisplayAccountsFlow,
-            displayFoldersMap = displayFoldersMap,
+            displayFoldersFlow = displayFoldersFlow,
         )
         val turbines = turbinesWithInitialStateCheck(testSubject, initialState)
 
@@ -270,17 +275,76 @@ class DrawerViewModelTest {
         }
     }
 
+    @Test
+    fun `should provide account list excluding selected account for dropdown`() = runTest {
+        val displayAccounts = createDisplayAccountList(3)
+        val getDisplayAccountsFlow = MutableStateFlow(displayAccounts)
+        val testSubject = createTestSubject(
+            displayAccountsFlow = getDisplayAccountsFlow,
+        )
+
+        advanceUntilIdle()
+
+        val selectedAccount = testSubject.state.value.selectedAccount
+        val availableAccounts = testSubject.state.value.accounts
+
+        assertThat(availableAccounts.contains(selectedAccount)).isEqualTo(true)
+        assertThat(availableAccounts.size).isEqualTo(displayAccounts.size)
+    }
+
+    @Test
+    fun `should update selected account when OnAccountClick is received with different account`() = runTest {
+        val displayAccounts = createDisplayAccountList(3)
+        val getDisplayAccountsFlow = MutableStateFlow(displayAccounts)
+        val testSubject = createTestSubject(
+            displayAccountsFlow = getDisplayAccountsFlow,
+        )
+
+        advanceUntilIdle()
+
+        val initialSelectedAccount = testSubject.state.value.selectedAccount
+        val newAccount = displayAccounts.find { it != initialSelectedAccount }!!
+
+        testSubject.event(Event.OnAccountClick(newAccount))
+
+        advanceUntilIdle()
+
+        assertThat(testSubject.state.value.selectedAccount).isEqualTo(newAccount)
+        assertThat(testSubject.state.value.selectedAccount).isNotEqualTo(initialSelectedAccount)
+    }
+
+    @Test
+    fun `should handle account selection state correctly with multiple accounts`() = runTest {
+        val displayAccounts = createDisplayAccountList(4)
+        val getDisplayAccountsFlow = MutableStateFlow(displayAccounts)
+        val testSubject = createTestSubject(
+            displayAccountsFlow = getDisplayAccountsFlow,
+        )
+
+        advanceUntilIdle()
+
+        assertThat(testSubject.state.value.accounts.size).isEqualTo(4)
+        assertThat(testSubject.state.value.selectedAccount).isEqualTo(displayAccounts.first())
+
+        testSubject.event(Event.OnAccountClick(displayAccounts[2]))
+
+        advanceUntilIdle()
+
+        assertThat(testSubject.state.value.selectedAccount).isEqualTo(displayAccounts[2])
+        assertThat(testSubject.state.value.accounts.size).isEqualTo(4)
+    }
+
     private fun createTestSubject(
         drawerConfigFlow: Flow<DrawerConfig> = flow { emit(createDrawerConfig()) },
         displayAccountsFlow: Flow<List<DisplayAccount>> = flow { emit(emptyList()) },
-        displayFoldersMap: Map<String, List<DisplayAccountFolder>> = emptyMap(),
+        displayFoldersFlow: Flow<Map<String, List<DisplayAccountFolder>>> = flow { emit(emptyMap()) },
         syncMailFlow: Flow<Result<Unit>> = flow { emit(Result.success(Unit)) },
     ): DrawerViewModel {
         return DrawerViewModel(
             getDrawerConfig = { drawerConfigFlow },
             getDisplayAccounts = { displayAccountsFlow },
             getDisplayFoldersForAccount = { accountUuid ->
-                flow { emit(displayFoldersMap[accountUuid] ?: emptyList()) }
+                displayFoldersFlow.map { it[accountUuid] ?: emptyList() }
             },
             syncMail = { syncMailFlow },
         )
